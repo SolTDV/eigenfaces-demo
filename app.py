@@ -1,4 +1,6 @@
+
 import streamlit as st
+import cv2
 import numpy as np
 from sklearn.datasets import fetch_olivetti_faces
 from PIL import Image, ImageOps
@@ -102,7 +104,42 @@ def to_img(vec):
 
 
 def preprocess_uploaded_image(uploaded_file):
-    """Converts a webcam capture or uploaded photo into a 64x64 grayscale vector."""
+    """Detects and tightly crops the face (matching Olivetti framing), then converts to 64x64."""
+    img = Image.open(uploaded_file).convert("RGB")
+    img_np = np.array(img)
+    gray = cv2.cvtColor(img_np, cv2.COLOR_RGB2GRAY)
+
+    # Detect face using OpenCV's built-in Haar Cascade
+    face_cascade = cv2.CascadeClassifier(
+        cv2.data.haarcascades + "haarcascade_frontalface_default.xml"
+    )
+    faces = face_cascade.detectMultiScale(
+        gray, scaleFactor=1.1, minNeighbors=5, minSize=(60, 60)
+    )
+
+    if len(faces) > 0:
+        # Pick the largest detected face
+        x_f, y_f, w_f, h_f = max(faces, key=lambda rect: rect[2] * rect[3])
+        # Slight vertical adjustment to match Olivetti crop (eyebrows to chin)
+        y_start = max(0, y_f + int(0.08 * h_f))
+        y_end = min(gray.shape[0], y_f + int(0.98 * h_f))
+        x_start = max(0, x_f + int(0.05 * w_f))
+        x_end = min(gray.shape[1], x_f + int(0.95 * w_f))
+        face_crop = gray[y_start:y_end, x_start:x_end]
+        st.sidebar.success("✅ Face detected & cropped!")
+    else:
+        st.sidebar.warning("⚠️ No face auto-detected—using center crop. Try facing the camera directly in bright light.")
+        h, w = gray.shape
+        min_dim = min(h, w)
+        top = (h - min_dim) // 2
+        left = (w - min_dim) // 2
+        face_crop = gray[top : top + min_dim, left : left + min_dim]
+
+    # Resize to 64x64 and normalize histogram/contrast to match Olivetti lighting
+    face_64 = cv2.resize(face_crop, (64, 64), interpolation=cv2.INTER_AREA)
+    face_64 = cv2.equalizeHist(face_64)
+    arr = face_64.astype(np.float32) / 255.0
+    return arr.reshape(4096, 1)    """Converts a webcam capture or uploaded photo into a 64x64 grayscale vector."""
     img = Image.open(uploaded_file).convert("L")
     # Center-crop to square
     w, h = img.size
