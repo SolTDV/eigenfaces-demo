@@ -228,4 +228,141 @@ z = mean_face + F @ w
 
 W_train = F.T @ (X_train - mean_face)
 distances = np.linalg.norm(W_train - w, axis=0)
-sorted
+sorted_indices = np.argsort(distances)
+top3_idx = sorted_indices[:3]
+
+# --- Organized Tabs ---
+tab1, tab2, tab3 = st.tabs([
+    "🎯 1. Live Recognition",
+    "🧮 2. How PCA Reconstructs It",
+    "🗺️ 3. 2D Face Space Map",
+])
+
+# ==========================================
+# TAB 1: Main Recognition Experience
+# ==========================================
+with tab1:
+    left_box, right_box = st.columns([1, 1.6], gap="large")
+
+    with left_box:
+        with st.container(border=True):
+            st.markdown('<span class="step-badge">Input vs. PCA Output</span>', unsafe_allow_html=True)
+            img_c1, img_c2 = st.columns(2)
+            with img_c1:
+                st.image(to_img(x), caption="Input Face (x)", use_container_width=True)
+            with img_c2:
+                st.image(to_img(z), caption=f"Reconstructed (K={K})", use_container_width=True)
+            st.latex(r"z = a + F \cdot w")
+
+    with right_box:
+        with st.container(border=True):
+            st.markdown('<span class="step-badge">Step 5 — Closest Matches</span>', unsafe_allow_html=True)
+            st.latex(r"\text{Distance} = \|w_{\text{input}} - w_{\text{database}}\|_2")
+            m_cols = st.columns(3)
+            for rank, idx in enumerate(top3_idx):
+                dist = distances[idx]
+                matched_subject = y_train[idx]
+                with m_cols[rank]:
+                    title = "🏆 #1 Best Match" if rank == 0 else f"#{rank + 1} Match"
+                    st.markdown(f"**{title}**")
+                    st.image(to_img(X_train[:, idx]), use_container_width=True)
+                    st.metric(label=f"Subject #{matched_subject}", value=f"d = {dist:.2f}")
+                    if rank == 0 and true_label is not None:
+                        if matched_subject == true_label:
+                            st.success("Correct!")
+                        else:
+                            st.error(f"Actual: #{true_label}")
+
+# ==========================================
+# TAB 2: Under the Hood (Steps 1–4)
+# ==========================================
+with tab2:
+    row1_c1, row1_c2 = st.columns([1, 2.2], gap="medium")
+
+    with row1_c1:
+        with st.container(border=True):
+            st.markdown('<span class="step-badge">Step 1</span> **Mean Face ($a$)**', unsafe_allow_html=True)
+            st.latex(r"C = A - a")
+            st.image(to_img(mean_face), caption="Average of all 360 training faces", width=160)
+
+    with row1_c2:
+        with st.container(border=True):
+            st.markdown('<span class="step-badge">Step 2</span> **Top 6 Eigenfaces ($F$)**', unsafe_allow_html=True)
+            st.latex(r"S = C \cdot C^T \implies \text{Top eigenvectors}")
+            ef_cols = st.columns(6)
+            for i in range(6):
+                with ef_cols[i]:
+                    st.image(to_img(eigenfaces[:, i]), caption=f"EF #{i + 1}", use_container_width=True)
+
+    row2_c1, row2_c2 = st.columns([1.4, 1], gap="medium")
+
+    with row2_c1:
+        with st.container(border=True):
+            st.markdown('<span class="step-badge">Step 3</span> **Projection Weights ($w$)**', unsafe_allow_html=True)
+            st.latex(r"w = F^T(x - a)")
+            num_show = min(K, 10)
+            weight_df = pd.DataFrame({
+                "Eigenface": [f"w{i + 1}" for i in range(num_show)],
+                "Weight": w[:num_show].flatten(),
+            })
+            fig_w = px.bar(
+                weight_df,
+                x="Eigenface",
+                y="Weight",
+                color="Weight",
+                color_continuous_scale="RdBu_r",
+                height=230,
+            )
+            fig_w.update_layout(margin=dict(l=10, r=10, t=10, b=10), coloraxis_showscale=False)
+            st.plotly_chart(fig_w, use_container_width=True)
+
+    with row2_c2:
+        with st.container(border=True):
+            st.markdown('<span class="step-badge">Step 4</span> **Effect of $K$**', unsafe_allow_html=True)
+            st.latex(r"z = a + F \cdot w")
+            k_cols = st.columns(3)
+            for idx, k_val in enumerate([1, 20, 100]):
+                F_tmp = eigenfaces[:, :k_val]
+                z_tmp = mean_face + F_tmp @ (F_tmp.T @ x_centered)
+                with k_cols[idx]:
+                    st.image(to_img(z_tmp), caption=f"K = {k_val}", use_container_width=True)
+            st.caption("More eigenfaces = sharper reconstruction.")
+
+# ==========================================
+# TAB 3: 2D Face Space Map
+# ==========================================
+with tab3:
+    with st.container(border=True):
+        st.markdown('<span class="step-badge">Face Space</span> **2D Projection onto First Two Eigenfaces $(w_1, w_2)$**', unsafe_allow_html=True)
+        st.write("Each dot is a face in the database. The red star shows where your chosen face lands—closer points have smaller Euclidean distance.")
+
+        W_2d = eigenfaces[:, :2].T @ (X_train - mean_face)
+        w_query_2d = eigenfaces[:, :2].T @ x_centered
+
+        scatter_df = pd.DataFrame({
+            "w1 (Eigenface 1 weight)": W_2d[0],
+            "w2 (Eigenface 2 weight)": W_2d[1],
+            "Group": [
+                "Same Person (Database)" if (true_label is not None and lbl == true_label) else "Other People"
+                for lbl in y_train
+            ],
+        })
+
+        fig_space = px.scatter(
+            scatter_df,
+            x="w1 (Eigenface 1 weight)",
+            y="w2 (Eigenface 2 weight)",
+            color="Group",
+            color_discrete_map={"Same Person (Database)": "#2ECC71", "Other People": "#5DA5DA"},
+            opacity=0.7,
+            height=400,
+        )
+        fig_space.add_scatter(
+            x=[w_query_2d[0, 0]],
+            y=[w_query_2d[1, 0]],
+            mode="markers",
+            marker=dict(color="#E04F4F", size=16, symbol="star"),
+            name="Your Selected Face",
+        )
+        fig_space.update_layout(margin=dict(l=10, r=10, t=20, b=10))
+        st.plotly_chart(fig_space, use_container_width=True)
