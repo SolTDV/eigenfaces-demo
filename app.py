@@ -139,7 +139,7 @@ def preprocess_uploaded_image(uploaded_file):
     face_64 = cv2.resize(face_crop, (64, 64), interpolation=cv2.INTER_AREA)
     face_64 = cv2.equalizeHist(face_64)
     arr = face_64.astype(np.float32) / 255.0
-    return arr.reshape(4096, 1)    """Converts a webcam capture or uploaded photo into a 64x64 grayscale vector."""
+    return arr.reshape(4096, 1)    ""Converts a webcam capture or uploaded photo into a 64x64 grayscale vector.""
     img = Image.open(uploaded_file).convert("L")
     # Center-crop to square
     w, h = img.size
