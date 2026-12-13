@@ -307,4 +307,43 @@ with tab2:
 # ==========================================
 with tab3:
     with st.container(border=True):
-        st.markdown('<span class="step-badge">Visualizing Face Space</span>', unsafe_allow
+        st.markdown('<span class="step-badge">Visualizing Face Space</span>', unsafe_allow_html=True)
+        st.markdown(
+            '<div class="explain-text">Plotting every database photo using just its first two weights <b>(w₁, w₂)</b> shows how PCA groups similar faces together.</div>',
+            unsafe_allow_html=True,
+        )
+
+        W_2d = eigenfaces[:, :2].T @ (X_train - mean_face)
+        w_query_2d = eigenfaces[:, :2].T @ x_centered
+
+        scatter_df = pd.DataFrame({
+            "w1 (1st Eigenface weight)": W_2d[0],
+            "w2 (2nd Eigenface weight)": W_2d[1],
+            "Group": [
+                "Same Person (Database)" if lbl == true_label else "Other People"
+                for lbl in y_train
+            ],
+        })
+
+        fig_space = px.scatter(
+            scatter_df,
+            x="w1 (1st Eigenface weight)",
+            y="w2 (2nd Eigenface weight)",
+            color="Group",
+            color_discrete_map={"Same Person (Database)": "#2ECC71", "Other People": "#5DA5DA"},
+            opacity=0.7,
+            height=380,
+        )
+        fig_space.add_scatter(
+            x=[w_query_2d[0, 0]],
+            y=[w_query_2d[1, 0]],
+            mode="markers",
+            marker=dict(color="#E04F4F", size=16, symbol="star"),
+            name="Selected Test Face",
+        )
+        fig_space.update_layout(margin=dict(l=10, r=10, t=20, b=10))
+        st.plotly_chart(fig_space, use_container_width=True)
+        st.markdown(
+            '<div class="why-note"><b>Why a map?</b> Photos of the same person (green dots) cluster near the red star because their eigenface weights are nearly identical.</div>',
+            unsafe_allow_html=True,
+        )
