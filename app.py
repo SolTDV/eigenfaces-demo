@@ -125,4 +125,220 @@ def preprocess_uploaded_image(uploaded_file):
     else:
         st.sidebar.warning("⚠️ No face auto-detected—using center crop. Try facing the camera directly in bright light.")
         h, w = gray.shape
-        min_dim = min(h, w
+        min_dim = min(h, w)
+        top = (h - min_dim) // 2
+        left = (w - min_dim) // 2
+        face_crop = gray[top : top + min_dim, left : left + min_dim]
+
+    face_64 = cv2.resize(face_crop, (64, 64), interpolation=cv2.INTER_AREA)
+    face_64 = cv2.equalizeHist(face_64)
+    arr = face_64.astype(np.float32) / 255.0
+    return arr.reshape(4096, 1)
+
+
+# --- Header ---
+st.markdown('<div class="main-title">Facial Recognition</div>', unsafe_allow_html=True)
+st.markdown(
+    '<div class="sub-title">using PCA — Interactive Linear Algebra Demo</div>',
+    unsafe_allow_html=True,
+)
+st.write(
+    "Explore how a $64 \\times 64$ face ($L = 4096$ dimensions) is compressed into $K$ weights using **Eigenfaces**."
+)
+
+# --- Sidebar Controls ---
+st.sidebar.header("🎛️ Controls")
+
+input_mode = st.sidebar.radio(
+    "1. Choose Input Face ($x$):",
+    ["Dataset Test Face", "Take a Selfie (Webcam)", "Upload a Photo"],
+)
+
+if input_mode == "Dataset Test Face":
+    person_id = st.sidebar.slider("Select Subject ID (0–39)", 0, 39, 12)
+    x = X_test[:, person_id : person_id + 1]
+    true_label = y_test[person_id]
+elif input_mode == "Take a Selfie (Webcam)":
+    cam_photo = st.sidebar.camera_input("Center your face in the frame")
+    if cam_photo is not None:
+        x = preprocess_uploaded_image(cam_photo)
+        true_label = None
+    else:
+        st.info("📸 Take a photo in the sidebar or switch back to **Dataset Test Face**.")
+        x = X_test[:, 0:1]
+        true_label = y_test[0]
+else:
+    up_photo = st.sidebar.file_uploader("Upload a face image", type=["jpg", "jpeg", "png"])
+    if up_photo is not None:
+        x = preprocess_uploaded_image(up_photo)
+        true_label = None
+    else:
+        st.info("📁 Upload an image in the sidebar or switch back to **Dataset Test Face**.")
+        x = X_test[:, 0:1]
+        true_label = y_test[0]
+
+K = st.sidebar.slider(
+    "2. Number of Eigenfaces ($K$):",
+    min_value=1,
+    max_value=150,
+    value=20,
+    help="Notice how K=1 looks like the mean face, while K=100 recovers fine details!",
+)
+
+threshold = st.sidebar.slider(
+    "3. Recognition Threshold (τ):",
+    min_value=1.0,
+    max_value=25.0,
+    value=10.0,
+    step=0.5,
+    help="If distance > τ, the face is flagged as an unknown person (not in the database).",
+)
+
+variance_kept = np.sum(explained_variance[:K]) * 100
+st.sidebar.metric(
+    label="Compression Ratio",
+    value=f"{4096 / K:.1f}x smaller",
+    delta=f"{variance_kept:.1f}% variance retained",
+)
+
+# --- Math Execution (Steps 1 to 5 from Poster) ---
+F = eigenfaces[:, :K]
+x_centered = x - mean_face
+w = F.T @ x_centered
+z = mean_face + F @ w
+
+W_train = F.T @ (X_train - mean_face)
+distances = np.linalg.norm(W_train - w, axis=0)
+sorted_indices = np.argsort(distances)
+top3_idx = sorted_indices[:3]
+
+# ==========================================
+# SECTION 1: Step 1 & Step 2 (Mean & Eigenfaces)
+# ==========================================
+st.divider()
+col1, col2 = st.columns([1, 2.2])
+
+with col1:
+    st.markdown('<span class="step-badge">Step 1</span> **Center the Data**', unsafe_allow_html=True)
+    st.latex(r"C = A - a")
+    st.image(to_img(mean_face), caption="Mean Face (a)", width=160)
+    st.caption("Subtracting the average face removes shared facial structure so PCA captures what makes each person unique.")
+
+with col2:
+    st.markdown('<span class="step-badge">Step 2</span> **Top Eigenfaces ($F$)**', unsafe_allow_html=True)
+    st.latex(r"S = C \cdot C^T \implies \text{Eigenvectors sorted by } \lambda")
+    ef_cols = st.columns(6)
+    for i in range(6):
+        with ef_cols[i]:
+            st.image(to_img(eigenfaces[:, i]), caption=f"EF #{i+1}", use_container_width=True)
+    st.caption("The top $K$ orthonormal eigenvectors form the basis of 'Face Space'.")
+
+# ==========================================
+# SECTION 2: Step 3 & Step 4 (Projection & Reconstruction)
+# ==========================================
+st.divider()
+st.markdown('<span class="step-badge">Steps 3 & 4</span> **Project & Reconstruct**', unsafe_allow_html=True)
+
+r_col1, r_col2, r_col3, r_col4 = st.columns([1, 1.5, 1, 1.2])
+
+with r_col1:
+    st.markdown("**Original Face ($x$)**")
+    st.image(to_img(x), caption="4,096 pixels", width=180)
+
+with r_col2:
+    st.markdown("**Step 3: Project to $K$ Weights**")
+    st.latex(r"w = F^T (x - a)")
+    num_show = min(K, 10)
+    weight_df = pd.DataFrame({
+        "Eigenface": [f"w_{i+1}" for i in range(num_show)],
+        "Weight": w[:num_show].flatten(),
+    })
+    fig_w = px.bar(
+        weight_df,
+        x="Eigenface",
+        y="Weight",
+        color="Weight",
+        color_continuous_scale="RdBu_r",
+        height=210,
+    )
+    fig_w.update_layout(margin=dict(l=10, r=10, t=10, b=10), coloraxis_showscale=False)
+    st.plotly_chart(fig_w, use_container_width=True)
+
+with r_col3:
+    st.markdown(f"**Step 4: Reconstruct ($K={K}$)**")
+    st.image(to_img(z), caption=f"z = a + F·w ({K} weights)", width=180)
+
+with r_col4:
+    st.markdown("**Effect of $K$**")
+    st.write("Compare reconstructions across $K$:")
+    mini_cols = st.columns(3)
+    for idx, k_val in enumerate([1, 20, 100]):
+        F_tmp = eigenfaces[:, :k_val]
+        z_tmp = mean_face + F_tmp @ (F_tmp.T @ x_centered)
+        with mini_cols[idx]:
+            st.image(to_img(z_tmp), caption=f"K={k_val}", use_container_width=True)
+
+# ==========================================
+# SECTION 3: Step 5 (Recognition in Face Space)
+# ==========================================
+st.divider()
+st.markdown('<span class="step-badge">Step 5</span> **Recognize via Nearest Neighbor in Face Space**', unsafe_allow_html=True)
+st.latex(r"\text{Distance} = \|w_1 - w_2\|_2")
+
+rec_col1, rec_col2 = st.columns([1.3, 1.5])
+
+with rec_col1:
+    st.markdown("**2D Face Space Projection $(w_1, w_2)$**")
+    W_2d = eigenfaces[:, :2].T @ (X_train - mean_face)
+    w_query_2d = eigenfaces[:, :2].T @ x_centered
+
+    scatter_df = pd.DataFrame({
+        "w1": W_2d[0],
+        "w2": W_2d[1],
+        "Category": [
+            "Same Person (Gallery)" if (true_label is not None and lbl == true_label) else "Other People"
+            for lbl in y_train
+        ],
+    })
+
+    fig_space = px.scatter(
+        scatter_df,
+        x="w1",
+        y="w2",
+        color="Category",
+        color_discrete_map={"Same Person (Gallery)": "#2ECC71", "Other People": "#5DA5DA"},
+        opacity=0.65,
+        height=320,
+    )
+    fig_space.add_scatter(
+        x=[w_query_2d[0, 0]],
+        y=[w_query_2d[1, 0]],
+        mode="markers",
+        marker=dict(color="#E04F4F", size=14, symbol="star"),
+        name="New Face (Query)",
+    )
+    fig_space.update_layout(margin=dict(l=10, r=10, t=20, b=10))
+    st.plotly_chart(fig_space, use_container_width=True)
+
+with rec_col2:
+    st.markdown("**Top 3 Closest Matches in Database**")
+    match_cols = st.columns(3)
+    for rank, idx in enumerate(top3_idx):
+        dist = distances[idx]
+        matched_subject = y_train[idx]
+        with match_cols[rank]:
+            border_label = "🏆 Closest Match" if rank == 0 else f"Rank #{rank+1}"
+            st.markdown(f"**{border_label}**")
+            st.image(to_img(X_train[:, idx]), use_container_width=True)
+            st.metric(label=f"Subject #{matched_subject}", value=f"d = {dist:.2f}")
+            if rank == 0:
+                if true_label is not None:
+                    if matched_subject == true_label:
+                        st.success("✅ Correct Match!")
+                    else:
+                        st.error(f"❌ True: #{true_label}")
+                else:
+                    if dist <= threshold:
+                        st.success(f"✅ Match ($d \le {threshold}$)")
+                    else:
+                        st.warning(f"👤 Unknown ($d > {threshold}$) — Closest lookalike!")
