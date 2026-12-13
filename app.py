@@ -1,8 +1,6 @@
 import streamlit as st
-import cv2
 import numpy as np
 from sklearn.datasets import fetch_olivetti_faces
-from PIL import Image
 import plotly.express as px
 import pandas as pd
 
@@ -53,12 +51,6 @@ st.markdown(
         font-size: 0.85rem;
         display: inline-block;
         margin-bottom: 0.4rem;
-    }
-    .card-header {
-        font-weight: 700;
-        font-size: 1rem;
-        color: #2B3A4A;
-        margin-bottom: 0.5rem;
     }
     </style>
     """,
@@ -119,41 +111,6 @@ def to_img(vec):
     return (img * 255).astype(np.uint8)
 
 
-def preprocess_uploaded_image(uploaded_file):
-    """Detects and tightly crops the face (matching Olivetti framing), then converts to 64x64."""
-    img = Image.open(uploaded_file).convert("RGB")
-    img_np = np.array(img)
-    gray = cv2.cvtColor(img_np, cv2.COLOR_RGB2GRAY)
-
-    face_cascade = cv2.CascadeClassifier(
-        cv2.data.haarcascades + "haarcascade_frontalface_default.xml"
-    )
-    faces = face_cascade.detectMultiScale(
-        gray, scaleFactor=1.1, minNeighbors=5, minSize=(60, 60)
-    )
-
-    if len(faces) > 0:
-        x_f, y_f, w_f, h_f = max(faces, key=lambda rect: rect[2] * rect[3])
-        y_start = max(0, y_f + int(0.08 * h_f))
-        y_end = min(gray.shape[0], y_f + int(0.98 * h_f))
-        x_start = max(0, x_f + int(0.05 * w_f))
-        x_end = min(gray.shape[1], x_f + int(0.95 * w_f))
-        face_crop = gray[y_start:y_end, x_start:x_end]
-        status = ("success", "Face detected and auto-cropped!")
-    else:
-        h, w = gray.shape
-        min_dim = min(h, w)
-        top = (h - min_dim) // 2
-        left = (w - min_dim) // 2
-        face_crop = gray[top : top + min_dim, left : left + min_dim]
-        status = ("warning", "No face auto-detected—used center crop. Face the camera directly in good lighting.")
-
-    face_64 = cv2.resize(face_crop, (64, 64), interpolation=cv2.INTER_AREA)
-    face_64 = cv2.equalizeHist(face_64)
-    arr = face_64.astype(np.float32) / 255.0
-    return arr.reshape(4096, 1), status
-
-
 # --- Hero Banner ---
 st.markdown(
     """
@@ -165,47 +122,20 @@ st.markdown(
     unsafe_allow_html=True,
 )
 
-# --- Top Control Panel (No Sidebar Needed!) ---
+# --- Top Control Panel ---
 with st.container(border=True):
-    ctrl_col1, ctrl_col2 = st.columns([1.3, 1])
+    ctrl_col1, ctrl_col2 = st.columns(2, gap="large")
 
     with ctrl_col1:
-        input_mode = st.segmented_control(
-            "Step A — Choose a face to test:",
-            options=["Dataset Face", "Take a Selfie", "Upload Photo"],
-            default="Dataset Face",
+        person_id = st.slider(
+            "Step A — Pick a Test Face (Subject ID 0–39):",
+            min_value=0,
+            max_value=39,
+            value=12,
         )
-        # Fallback if user deselects segmented_control
-        if input_mode is None:
-            input_mode = "Dataset Face"
-
-        status_msg = None
-        if input_mode == "Dataset Face":
-            person_id = st.slider("Pick a test person (Subject ID 0–39):", 0, 39, 12)
-            x = X_test[:, person_id : person_id + 1]
-            true_label = y_test[person_id]
-        elif input_mode == "Take a Selfie":
-            cam_photo = st.camera_input("Center your face in good lighting")
-            if cam_photo is not None:
-                x, status_msg = preprocess_uploaded_image(cam_photo)
-                true_label = None
-            else:
-                x = X_test[:, 0:1]
-                true_label = y_test[0]
-        else:
-            up_photo = st.file_uploader("Upload a clear front-facing photo", type=["jpg", "jpeg", "png"])
-            if up_photo is not None:
-                x, status_msg = preprocess_uploaded_image(up_photo)
-                true_label = None
-            else:
-                x = X_test[:, 0:1]
-                true_label = y_test[0]
-
-        if status_msg:
-            if status_msg[0] == "success":
-                st.success(status_msg[1])
-            else:
-                st.warning(status_msg[1])
+        x = X_test[:, person_id : person_id + 1]
+        true_label = y_test[person_id]
+        st.caption(f"Testing an unseen photo of **Subject #{true_label}** against the 360-image database.")
 
     with ctrl_col2:
         K = st.slider(
@@ -216,8 +146,7 @@ with st.container(border=True):
             help="Slide left (K=1) for a blurry average face; slide right (K=100+) for sharp facial details.",
         )
         st.caption(
-            f"Using **{K}** eigenfaces out of 4,096 pixels. "
-            "Watch how the reconstructed face and closest matches update live below."
+            f"Representing the 4,096-pixel image using only **{K}** weights."
         )
 
 # --- PCA Math Execution ---
@@ -267,7 +196,7 @@ with tab1:
                     st.markdown(f"**{title}**")
                     st.image(to_img(X_train[:, idx]), use_container_width=True)
                     st.metric(label=f"Subject #{matched_subject}", value=f"d = {dist:.2f}")
-                    if rank == 0 and true_label is not None:
+                    if rank == 0:
                         if matched_subject == true_label:
                             st.success("Correct!")
                         else:
@@ -343,7 +272,7 @@ with tab3:
             "w1 (Eigenface 1 weight)": W_2d[0],
             "w2 (Eigenface 2 weight)": W_2d[1],
             "Group": [
-                "Same Person (Database)" if (true_label is not None and lbl == true_label) else "Other People"
+                "Same Person (Database)" if lbl == true_label else "Other People"
                 for lbl in y_train
             ],
         })
@@ -362,7 +291,7 @@ with tab3:
             y=[w_query_2d[1, 0]],
             mode="markers",
             marker=dict(color="#E04F4F", size=16, symbol="star"),
-            name="Your Selected Face",
+            name="Selected Test Face",
         )
         fig_space.update_layout(margin=dict(l=10, r=10, t=20, b=10))
         st.plotly_chart(fig_space, use_container_width=True)
